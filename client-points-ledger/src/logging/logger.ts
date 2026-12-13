@@ -27,6 +27,8 @@ const SENSITIVE_KEYS = [
   'accessToken',
   'refreshToken',
   'secret',
+  'jwtSecret',
+  'JWT_SECRET',
   'apiKey',
   'authorization',
   'cookie',

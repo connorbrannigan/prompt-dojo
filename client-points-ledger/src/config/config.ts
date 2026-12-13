@@ -1,19 +1,51 @@
 import { z } from 'zod';
 
-const configSchema = z.object({
-  NODE_ENV: z.enum(['development', 'test', 'production']),
-  HOST: z.string().min(1).default('127.0.0.1'),
-  PORT: z.coerce.number().int().min(1).max(65535).default(3000),
-  LOG_LEVEL: z.enum(['fatal', 'error', 'warn', 'info', 'debug', 'trace', 'silent']).default('info'),
-  DATABASE_URL: z.url({ protocol: /^postgres(ql)?$/ }),
-});
+export const JWT_SECRET_MIN_LENGTH = 32;
+export const DEFAULT_JWT_TTL_SECONDS = 900;
+
+// .env lines like `JWT_SECRET=` arrive as '', which should count as "not set".
+const blankAsMissing = (v: unknown) => (v === '' ? undefined : v);
+
+const configSchema = z
+  .object({
+    NODE_ENV: z.enum(['development', 'test', 'production']),
+    HOST: z.string().min(1).default('127.0.0.1'),
+    PORT: z.coerce.number().int().min(1).max(65535).default(3000),
+    LOG_LEVEL: z
+      .enum(['fatal', 'error', 'warn', 'info', 'debug', 'trace', 'silent'])
+      .default('info'),
+    DATABASE_URL: z.url({ protocol: /^postgres(ql)?$/ }),
+    JWT_SECRET: z.preprocess(
+      blankAsMissing,
+      z
+        .string({ error: 'is required (see README: generating JWT_SECRET)' })
+        .min(JWT_SECRET_MIN_LENGTH, `must be at least ${String(JWT_SECRET_MIN_LENGTH)} characters`),
+    ),
+    JWT_TTL_SECONDS: z.preprocess(
+      blankAsMissing,
+      z.coerce.number().int().min(60).max(86_400).optional(),
+    ),
+    ENABLE_DEV_ROUTES: z.enum(['true', 'false']).default('false'),
+  })
+  .refine((e) => !(e.ENABLE_DEV_ROUTES === 'true' && e.NODE_ENV === 'production'), {
+    path: ['ENABLE_DEV_ROUTES'],
+    error: 'must not be true when NODE_ENV=production',
+  });
+
+type Env = z.infer<typeof configSchema>;
 
 export type Config = Readonly<{
-  nodeEnv: 'development' | 'test' | 'production';
+  nodeEnv: Env['NODE_ENV'];
   host: string;
   port: number;
-  logLevel: z.infer<typeof configSchema>['LOG_LEVEL'];
+  logLevel: Env['LOG_LEVEL'];
   databaseUrl: string;
+  jwtSecret: string;
+  jwtTtlSeconds: number;
+  /** True when JWT_TTL_SECONDS was blank and the default applies; the server logs this. */
+  jwtTtlIsDefault: boolean;
+  /** Dev-only routes: requires ENABLE_DEV_ROUTES=true and NODE_ENV development or test. */
+  devRoutesEnabled: boolean;
 }>;
 
 export class ConfigError extends Error {}
@@ -32,5 +64,9 @@ export function loadConfig(env: Record<string, string | undefined>): Config {
     port: e.PORT,
     logLevel: e.LOG_LEVEL,
     databaseUrl: e.DATABASE_URL,
+    jwtSecret: e.JWT_SECRET,
+    jwtTtlSeconds: e.JWT_TTL_SECONDS ?? DEFAULT_JWT_TTL_SECONDS,
+    jwtTtlIsDefault: e.JWT_TTL_SECONDS === undefined,
+    devRoutesEnabled: e.ENABLE_DEV_ROUTES === 'true',
   });
 }
