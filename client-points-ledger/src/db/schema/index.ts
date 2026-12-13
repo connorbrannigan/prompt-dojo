@@ -1,3 +1,2 @@
-// Drizzle table definitions go here (one file per aggregate, re-exported from this index).
-// Intentionally empty until domain models are defined.
-export {};
+// Drizzle table definitions, one file per aggregate, re-exported here.
+export * from './clients.js';

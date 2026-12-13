@@ -111,21 +111,41 @@ npm run format        # Prettier (format:check for CI)
 src/
 ├── server.ts               # composition root: wires config, logger, DB and HTTP; graceful shutdown
 ├── config/config.ts        # env validation (zod) → frozen, typed Config
+├── clients/                # client domain: no Drizzle, pg or argon2 imports
+│   ├── client.ts           # Client type + ports: ClientRepository, CredentialRepository, PasswordHasher, TransactionRunner
+│   ├── client-service.ts   # createClient, verifyCredentials, changePassword
+│   ├── email.ts            # parseEmail(): the one place emails are trimmed, lowercased and validated
+│   ├── password-policy.ts  # assertPasswordPolicy()
+│   └── errors.ts           # domain errors (InvalidEmail, EmailAlreadyExists, ClientNotFound, PasswordPolicy)
+├── security/
+│   └── argon2-password-hasher.ts  # PasswordHasher using argon2id
 ├── logging/
 │   ├── logger.ts           # Pino options: redaction, request/response allow-lists, pretty in dev
 │   └── error-serializer.ts # allow-list error serializer (keeps query params and row values out of logs)
 ├── db/
 │   ├── client.ts           # pg Pool + Drizzle client
 │   ├── health-check.ts     # DB ping with timeout
-│   └── schema/             # Drizzle tables (none yet)
+│   ├── executor.ts         # DbExecutor: a database or an open transaction
+│   ├── pg-errors.ts        # recognises Postgres unique violations through Drizzle's error wrapping
+│   ├── repositories/       # Drizzle implementations of the client ports + transaction runner
+│   └── schema/             # Drizzle tables
 └── http/
     ├── app.ts              # buildApp(deps): Fastify app factory, all dependencies injected
     └── routes/health.ts    # GET /health; defines the HealthCheck interface it depends on
 test/
-├── unit/                   # no I/O; fakes injected into buildApp
-└── integration/            # real Postgres, dedicated *_test database
+├── unit/                   # no I/O; in-memory fakes for repositories, hasher and health check
+└── integration/            # real Postgres, dedicated *_test database; files run one at a time
 migrations/                 # generated SQL migrations (committed)
 ```
+
+## Data model
+
+| Table                | Columns                                                                                                    | Notes                                  |
+| -------------------- | ---------------------------------------------------------------------------------------------------------- | -------------------------------------- |
+| `clients`            | `id` uuid PK (`gen_random_uuid()`), `email` text, `created_at`, `updated_at`                               | Unique index on `lower(email)`         |
+| `client_credentials` | `client_id` uuid PK + FK → `clients.id` (cascade delete), `password_hash` text, `created_at`, `updated_at` | One row per client; argon2id hash only |
+
+Password hashes live in their own table, so no query on `clients` can return one.
 
 Each layer has one job. `http/` defines the small interface it needs (`HealthCheck`). `db/` meets that interface without importing anything from `http/`. Only `server.ts` knows about the concrete implementations.
 
@@ -139,7 +159,7 @@ PII and secrets must never reach the logs, in any form, hashed or not. Three con
    - Requests are logged as method and path only: no headers, query string, IP or body.
    - Responses are logged as the status code only.
    - Errors keep only safe fields. For query errors that means the SQL text, but not the bound params, message or stack. For Postgres errors it means the code, table, column and constraint, but not `detail`, which contains row values.
-2. **Redaction (the backstop).** Pino `redact` replaces known sensitive keys with `[REDACTED]`, at the top level and up to two levels deep. The covered keys are `firstname`/`lastname`/`email`/`passhash` (camelCase and snake_case too), passwords, tokens, secrets, auth and cookie headers, and DB URLs. When you add a new sensitive field, add it to `SENSITIVE_KEYS` in `src/logging/logger.ts`.
+2. **Redaction (the backstop).** Pino `redact` replaces known sensitive keys with `[REDACTED]`, at the top level and up to two levels deep. The covered keys are `firstname`/`lastname`/`email`/`passhash`/`passwordHash` (camelCase and snake_case too), passwords (including `currentPassword`/`newPassword`), tokens, secrets, auth and cookie headers, and DB URLs. When you add a new sensitive field, add it to `SENSITIVE_KEYS` in `src/logging/logger.ts`.
 3. **Never log request or response bodies.**
 
 `pino-pretty` is a dev dependency and only loads when `NODE_ENV=development`. Every other environment writes JSON lines to stdout.
@@ -149,3 +169,12 @@ PII and secrets must never reach the logs, in any form, hashed or not. Three con
 - TypeScript is pinned to 6.0.x because typescript-eslint does not support TypeScript 7 yet.
 - `pg` (node-postgres) is the driver. The pool has a 5s connection timeout and an idle-connection error handler; without the handler, a DB restart would crash the process.
 - `.env` is loaded with Node's built-in `--env-file-if-exists`, so there is no dotenv dependency.
+- **Case-insensitive email uniqueness uses a unique index on `lower(email)`, not `citext`.** `citext` is an extension (managed Postgres may need extra privileges) and Drizzle has no built-in column type for it. The expression index is plain Postgres and the intent is visible in the migration. The app also stores emails already lowercased via `parseEmail()`; the index is the safety net for writes that bypass it. `findByEmail` queries `lower(email) = $1` so the index is used.
+- **Repositories only accept an `Email`**, a branded type that only `parseEmail()` can produce, so the compiler enforces normalization.
+- **Duplicate emails** are detected by catching Postgres error `23505` on `clients_email_lower_unique` in the repository and throwing `EmailAlreadyExistsError`. There is no "check, then insert", which two requests could pass at once.
+- **`createClient`** hashes the password before opening the transaction (so the slow hash does not hold a connection), then inserts both rows in one transaction.
+- **`verifyCredentials`** returns the client or `null`. For an unknown email it still verifies against a dummy hash, so response time does not reveal which emails are registered.
+- **`changePassword`** does not check the current password; that belongs to the auth layer.
+- **Password policy:** 12–128 characters counted as Unicode code points, with at least one uppercase letter, one lowercase letter and one digit (Unicode-aware). Passwords are never trimmed. `PasswordPolicyError.violations` lists every failed rule.
+- **Argon2:** argon2id with the `argon2` package defaults (64 MiB, 3 passes, 4 lanes). Tests use a cheaper cost. npm here blocks install scripts, but `argon2` ships prebuilt binaries, so it works without them.
+- **`updated_at`** is set by Drizzle on update (`$onUpdate`), so raw SQL updates will not change it.

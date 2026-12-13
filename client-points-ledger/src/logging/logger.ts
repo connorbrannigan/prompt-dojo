@@ -17,8 +17,12 @@ const SENSITIVE_KEYS = [
   'passhash',
   'passHash',
   'pass_hash',
+  'passwordHash',
+  'password_hash',
   // Secrets
   'password',
+  'currentPassword',
+  'newPassword',
   'token',
   'accessToken',
   'refreshToken',
