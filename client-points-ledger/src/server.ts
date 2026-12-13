@@ -17,12 +17,12 @@ async function main(): Promise<void> {
   const database = createDatabase(config.databaseUrl, (err) => {
     logger.error({ err }, 'idle database connection error');
   });
-  // The ledger service is wired but not exposed over HTTP yet.
-  const { clients } = createServices(database.db, config);
+  const { clients, ledger } = createServices(database.db, config);
   const app = await buildApp({
     logger,
     healthCheck: createDatabaseHealthCheck(database.db),
     clients,
+    ledger,
     tokens: new JwtTokenService({ secret: config.jwtSecret, ttlSeconds: config.jwtTtlSeconds }),
     devRoutesEnabled: config.devRoutesEnabled,
   });

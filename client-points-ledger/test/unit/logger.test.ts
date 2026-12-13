@@ -24,6 +24,8 @@ const pii = {
   password: 'hunter2',
   authorization: 'Bearer abc.def',
   DATABASE_URL: 'postgres://u:dbpw@h/db',
+  idempotencyKey: 'order-123-earn-key',
+  reason: 'Refund for broken widget',
 };
 const secretValues = Object.values(pii);
 

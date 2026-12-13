@@ -45,9 +45,7 @@ describe('POST /auth/login', () => {
       expect(res.statusCode).toBe(401);
       expect(res.headers['www-authenticate']).toBe('Bearer realm="client-points-ledger"');
       expect(res.json()).toEqual({
-        statusCode: 401,
-        error: 'Unauthorized',
-        message: 'Invalid email or password',
+        error: { code: 'INVALID_CREDENTIALS', message: 'Invalid email or password' },
       });
     }
   });
@@ -62,11 +60,7 @@ describe('POST /auth/login', () => {
     const app = await buildTestApp({ clients });
     const res = await app.inject({ method: 'POST', url: '/auth/login', payload });
     expect(res.statusCode).toBe(400);
-    expect(res.json()).toEqual({
-      statusCode: 400,
-      error: 'Bad Request',
-      message: 'Invalid request body',
-    });
+    expect(res.json()).toEqual({ error: { code: 'BAD_REQUEST', message: 'Invalid request body' } });
   });
 
   it('limits attempts per email to 5 per 15 minutes, across IPs and email case', async () => {
@@ -267,9 +261,8 @@ describe('error handling', () => {
     const res = await app.inject({ method: 'GET', url: '/me', headers: await bearer(ada.id) });
     expect(res.statusCode).toBe(500);
     expect(res.json()).toEqual({
-      statusCode: 500,
-      error: 'Internal Server Error',
-      message: 'Internal Server Error',
+      error: { code: 'INTERNAL_ERROR', message: 'Internal server error' },
     });
+    expect(res.body).not.toMatch(/secret_table|stack|at /);
   });
 });

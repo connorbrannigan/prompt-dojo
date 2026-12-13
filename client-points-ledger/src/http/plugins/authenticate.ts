@@ -16,11 +16,16 @@ const BEARER = /^Bearer ([A-Za-z0-9\-_.]+)$/i;
 
 export function unauthorized(
   reply: FastifyReply,
-  { invalidToken = false, message }: { invalidToken?: boolean; message?: string } = {},
+  {
+    invalidToken = false,
+    credentials = false,
+  }: { invalidToken?: boolean; credentials?: boolean } = {},
 ) {
   // RFC 6750: no error code when credentials are missing; invalid_token when they were rejected.
   reply.header('www-authenticate', invalidToken ? `${REALM}, error="invalid_token"` : REALM);
-  return sendError(reply, 401, message);
+  return credentials
+    ? sendError(reply, 401, 'INVALID_CREDENTIALS', 'Invalid email or password')
+    : sendError(reply, 401, 'UNAUTHORIZED', 'Authentication required');
 }
 
 /** onRequest hook: resolves request.client from a Bearer token or replies 401. */

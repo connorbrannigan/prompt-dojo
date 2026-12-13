@@ -20,6 +20,8 @@ export type LedgerEntry = Readonly<{
 
 export type NewLedgerEntry = Omit<LedgerEntry, 'id' | 'createdAt'>;
 
+export type ClientBalance = Readonly<{ balance: number; updatedAt: Date }>;
+
 export type HistoryPage = Readonly<{ entries: readonly LedgerEntry[]; nextCursor: string | null }>;
 
 export type LedgerTotals = Readonly<{
@@ -43,7 +45,7 @@ export interface PointsLedgerRepository {
 
 export interface BalanceRepository {
   create(clientId: string): Promise<void>;
-  get(clientId: string): Promise<number | null>;
+  get(clientId: string): Promise<ClientBalance | null>;
   /** Locks the balance row until the transaction ends (SELECT ... FOR UPDATE); null if the client has none. */
   lockForUpdate(clientId: string): Promise<number | null>;
   set(clientId: string, balance: number): Promise<void>;

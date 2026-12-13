@@ -25,7 +25,7 @@ const clientProfile = {
 export const clientRoutes: FastifyPluginAsync<ClientRoutesOptions> = async (app, { clients }) => {
   async function sendProfile(reply: FastifyReply, clientId: string) {
     const client = await clients.getClientById(clientId);
-    if (!client) return sendError(reply, 404);
+    if (!client) return sendError(reply, 404, 'NOT_FOUND', 'Client not found');
     return { id: client.id, email: client.email, createdAt: client.createdAt };
   }
 
@@ -40,14 +40,15 @@ export const clientRoutes: FastifyPluginAsync<ClientRoutesOptions> = async (app,
         const { clientId } = request.params as { clientId: string };
         // Someone else's id and a malformed id both look like "not found": no existence leak.
         if (clientId.toLowerCase() !== requireClient(request).id) {
-          void sendError(reply, 404);
+          void sendError(reply, 404, 'NOT_FOUND', 'Client not found');
           return;
         }
         next();
       });
 
       // Reads the id from the token, never from the URL.
-      owned.get('/', { schema }, (request, reply) => sendProfile(reply, requireClient(request).id));
+      // '' (not '/') so the route is exactly /clients/:clientId, with no trailing-slash variant.
+      owned.get('', { schema }, (request, reply) => sendProfile(reply, requireClient(request).id));
       registered();
     },
     { prefix: '/clients/:clientId' },
