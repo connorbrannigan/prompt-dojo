@@ -38,6 +38,11 @@ with tempfile.TemporaryDirectory() as tmp:
     run(root, root, "nowhere")  # branch "prompts" must not hit root/prompts
     subprocess.run(["git", "-C", str(root), "checkout", "-q", "-b", "no-such-dir"], check=True)
     run(root, root, "nowhere")
+    subprocess.run(["git", "-C", str(root), "checkout", "-q", "-b", "proj-a/feature-x"], check=True)
+    run(root, root, "from sub-branch")  # first branch segment names the project
+    assert "from sub-branch" in (root / "proj-a" / log).read_text()
+    subprocess.run(["git", "-C", str(root), "checkout", "-q", "-b", "missing/x"], check=True)
+    run(root, root, "nowhere")
     assert not any((root / "prompts").iterdir())
 
 print("ok")
