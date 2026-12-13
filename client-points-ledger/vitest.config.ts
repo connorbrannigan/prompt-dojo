@@ -9,6 +9,8 @@ export default defineConfig({
           name: 'integration',
           include: ['test/integration/**/*.test.ts'],
           globalSetup: ['test/integration/global-setup.ts'],
+          // Files share one test database and truncate tables between tests.
+          fileParallelism: false,
         },
       },
     ],
