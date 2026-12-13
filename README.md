@@ -1,5 +1,7 @@
 # prompt-dojo
 
+![Prompt Dojo Logo](./logo.png)
+
 A place to keep projects built from **prompt challenges**: each project starts from a set of given requirements and is built from scratch with AI.
 
 The repo works like a monorepo. Every project lives in its own top-level directory and stands alone, with its own dependencies, tooling and README.
