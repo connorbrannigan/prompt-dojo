@@ -30,6 +30,7 @@ describe('loadConfig', () => {
       jwtTtlSeconds: 900,
       jwtTtlIsDefault: true,
       devRoutesEnabled: false,
+      ledgerMaxEntryPoints: 1_000_000,
     });
   });
 
@@ -115,4 +116,23 @@ describe('loadConfig: ENABLE_DEV_ROUTES', () => {
   it('rejects values other than true/false', () => {
     expect(configError({ ...valid, ENABLE_DEV_ROUTES: 'yes' })).toMatch(/ENABLE_DEV_ROUTES/);
   });
+});
+
+describe('loadConfig: LEDGER_MAX_ENTRY_POINTS', () => {
+  it.each([undefined, ''])('defaults to 1,000,000 when %j', (LEDGER_MAX_ENTRY_POINTS) => {
+    expect(loadConfig({ ...valid, LEDGER_MAX_ENTRY_POINTS }).ledgerMaxEntryPoints).toBe(1_000_000);
+  });
+
+  it('uses the configured value', () => {
+    expect(loadConfig({ ...valid, LEDGER_MAX_ENTRY_POINTS: '5000' }).ledgerMaxEntryPoints).toBe(
+      5000,
+    );
+  });
+
+  it.each(['0', '-1', '1.5', 'abc', String(Number.MAX_SAFE_INTEGER + 2)])(
+    'rejects %j',
+    (LEDGER_MAX_ENTRY_POINTS) => {
+      expect(configError({ ...valid, LEDGER_MAX_ENTRY_POINTS })).toMatch(/LEDGER_MAX_ENTRY_POINTS/);
+    },
+  );
 });

@@ -28,9 +28,10 @@ export class ClientService {
     // Hash before opening the transaction so the slow KDF does not hold a DB connection.
     const passwordHash = await this.#hasher.hash(password);
 
-    return this.#transaction(async ({ clients, credentials }) => {
+    return this.#transaction(async ({ clients, credentials, balances }) => {
       const client = await clients.create(email);
       await credentials.setPasswordHash(client.id, passwordHash);
+      await balances.create(client.id);
       return client;
     });
   }

@@ -1,0 +1,364 @@
+{
+  "id": "8ae707d2-668b-47b9-9b35-c38f61acae89",
+  "prevId": "7a32593a-5b3b-435b-a8c5-e181ce8ff137",
+  "version": "7",
+  "dialect": "postgresql",
+  "tables": {
+    "public.client_credentials": {
+      "name": "client_credentials",
+      "schema": "",
+      "columns": {
+        "client_id": {
+          "name": "client_id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true
+        },
+        "password_hash": {
+          "name": "password_hash",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "updated_at": {
+          "name": "updated_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "client_credentials_client_id_clients_id_fk": {
+          "name": "client_credentials_client_id_clients_id_fk",
+          "tableFrom": "client_credentials",
+          "tableTo": "clients",
+          "columnsFrom": [
+            "client_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
+    "public.clients": {
+      "name": "clients",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "email": {
+          "name": "email",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "updated_at": {
+          "name": "updated_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {
+        "clients_email_lower_unique": {
+          "name": "clients_email_lower_unique",
+          "columns": [
+            {
+              "expression": "lower(\"email\")",
+              "asc": true,
+              "isExpression": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {},
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
+    "public.client_point_balances": {
+      "name": "client_point_balances",
+      "schema": "",
+      "columns": {
+        "client_id": {
+          "name": "client_id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true
+        },
+        "balance": {
+          "name": "balance",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": true,
+          "default": 0
+        },
+        "updated_at": {
+          "name": "updated_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "client_point_balances_client_id_clients_id_fk": {
+          "name": "client_point_balances_client_id_clients_id_fk",
+          "tableFrom": "client_point_balances",
+          "tableTo": "clients",
+          "columnsFrom": [
+            "client_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {
+        "client_point_balances_balance_check": {
+          "name": "client_point_balances_balance_check",
+          "value": "\"client_point_balances\".\"balance\" >= 0"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "public.points_ledger_entries": {
+      "name": "points_ledger_entries",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "client_id": {
+          "name": "client_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "entry_type": {
+          "name": "entry_type",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "amount": {
+          "name": "amount",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "balance_after": {
+          "name": "balance_after",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "reverse_entry_id": {
+          "name": "reverse_entry_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "idempotency_key": {
+          "name": "idempotency_key",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "reason": {
+          "name": "reason",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "clock_timestamp()"
+        }
+      },
+      "indexes": {
+        "points_ledger_entries_reverse_entry_unique": {
+          "name": "points_ledger_entries_reverse_entry_unique",
+          "columns": [
+            {
+              "expression": "reverse_entry_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "where": "\"points_ledger_entries\".\"reverse_entry_id\" is not null",
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "points_ledger_entries_history_idx": {
+          "name": "points_ledger_entries_history_idx",
+          "columns": [
+            {
+              "expression": "client_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "created_at",
+              "isExpression": false,
+              "asc": false,
+              "nulls": "last"
+            },
+            {
+              "expression": "id",
+              "isExpression": false,
+              "asc": false,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "points_ledger_entries_client_id_clients_id_fk": {
+          "name": "points_ledger_entries_client_id_clients_id_fk",
+          "tableFrom": "points_ledger_entries",
+          "tableTo": "clients",
+          "columnsFrom": [
+            "client_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "restrict",
+          "onUpdate": "no action"
+        },
+        "points_ledger_entries_reverse_entry_fk": {
+          "name": "points_ledger_entries_reverse_entry_fk",
+          "tableFrom": "points_ledger_entries",
+          "tableTo": "points_ledger_entries",
+          "columnsFrom": [
+            "client_id",
+            "reverse_entry_id"
+          ],
+          "columnsTo": [
+            "client_id",
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {
+        "points_ledger_entries_client_idempotency_unique": {
+          "name": "points_ledger_entries_client_idempotency_unique",
+          "nullsNotDistinct": false,
+          "columns": [
+            "client_id",
+            "idempotency_key"
+          ]
+        },
+        "points_ledger_entries_client_id_id_unique": {
+          "name": "points_ledger_entries_client_id_id_unique",
+          "nullsNotDistinct": false,
+          "columns": [
+            "client_id",
+            "id"
+          ]
+        }
+      },
+      "policies": {},
+      "checkConstraints": {
+        "points_ledger_entries_entry_type_check": {
+          "name": "points_ledger_entries_entry_type_check",
+          "value": "\"points_ledger_entries\".\"entry_type\" in ('earn', 'redeem', 'adjust', 'reversal')"
+        },
+        "points_ledger_entries_amount_sign_check": {
+          "name": "points_ledger_entries_amount_sign_check",
+          "value": "case \"points_ledger_entries\".\"entry_type\"\n            when 'earn' then \"points_ledger_entries\".\"amount\" > 0\n            when 'redeem' then \"points_ledger_entries\".\"amount\" < 0\n            when 'adjust' then \"points_ledger_entries\".\"amount\" <> 0\n            else true\n          end"
+        },
+        "points_ledger_entries_reversal_target_check": {
+          "name": "points_ledger_entries_reversal_target_check",
+          "value": "(\"points_ledger_entries\".\"entry_type\" = 'reversal') = (\"points_ledger_entries\".\"reverse_entry_id\" is not null)"
+        },
+        "points_ledger_entries_balance_after_check": {
+          "name": "points_ledger_entries_balance_after_check",
+          "value": "\"points_ledger_entries\".\"balance_after\" >= 0"
+        },
+        "points_ledger_entries_idempotency_key_check": {
+          "name": "points_ledger_entries_idempotency_key_check",
+          "value": "char_length(\"points_ledger_entries\".\"idempotency_key\") between 1 and 128"
+        },
+        "points_ledger_entries_reason_check": {
+          "name": "points_ledger_entries_reason_check",
+          "value": "\"points_ledger_entries\".\"reason\" is null or char_length(\"points_ledger_entries\".\"reason\") between 1 and 200"
+        }
+      },
+      "isRLSEnabled": false
+    }
+  },
+  "enums": {},
+  "schemas": {},
+  "sequences": {},
+  "roles": {},
+  "policies": {},
+  "views": {},
+  "_meta": {
+    "columns": {},
+    "schemas": {},
+    "tables": {}
+  }
+}
