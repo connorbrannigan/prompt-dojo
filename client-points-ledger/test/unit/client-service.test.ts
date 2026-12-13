@@ -149,3 +149,12 @@ describe('ClientService.changePassword', () => {
     );
   });
 });
+
+describe('ClientService.getClientById', () => {
+  it('returns the client or null', async () => {
+    const { service } = setup();
+    const client = await service.createClient('ada@example.com', PASSWORD);
+    await expect(service.getClientById(client.id)).resolves.toEqual(client);
+    await expect(service.getClientById(crypto.randomUUID())).resolves.toBeNull();
+  });
+});

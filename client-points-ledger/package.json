@@ -23,7 +23,8 @@
     "db:down": "docker compose down",
     "db:generate": "drizzle-kit generate",
     "db:migrate": "drizzle-kit migrate",
-    "db:studio": "drizzle-kit studio"
+    "db:studio": "drizzle-kit studio",
+    "client:create": "tsx --env-file-if-exists=.env scripts/create-client.ts"
   },
   "nodemonConfig": {
     "watch": [
@@ -33,9 +34,11 @@
     "exec": "tsx --env-file-if-exists=.env src/server.ts"
   },
   "dependencies": {
+    "@fastify/rate-limit": "^11.3.0",
     "argon2": "^0.45.3",
     "drizzle-orm": "^0.45.4",
     "fastify": "^5.12.9",
+    "jose": "^6.3.1",
     "pg": "^8.23.1",
     "pino": "^10.4.0",
     "zod": "^4.6.7"

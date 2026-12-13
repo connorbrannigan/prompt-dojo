@@ -2,10 +2,8 @@ import { sql } from 'drizzle-orm';
 import { afterAll, describe, expect, inject, it } from 'vitest';
 import { createDatabase } from '../../src/db/client.js';
 import { createDatabaseHealthCheck } from '../../src/db/health-check.js';
-import { buildApp } from '../../src/http/app.js';
-import { createLogger } from '../../src/logging/logger.js';
+import { buildTestApp } from '../support/app.js';
 
-const logger = createLogger({ nodeEnv: 'test', logLevel: 'silent' });
 const testDatabaseUrl = inject('testDatabaseUrl');
 const ignorePoolError = () => undefined;
 const database = createDatabase(testDatabaseUrl, ignorePoolError);
@@ -24,7 +22,7 @@ describe('database (integration)', () => {
 
 describe('GET /health (integration)', () => {
   it('returns 200 against the real test database', async () => {
-    const app = await buildApp({ logger, healthCheck: createDatabaseHealthCheck(database.db) });
+    const app = await buildTestApp({ healthCheck: createDatabaseHealthCheck(database.db) });
     const res = await app.inject({ method: 'GET', url: '/health' });
     await app.close();
     expect(res.statusCode).toBe(200);
@@ -36,7 +34,7 @@ describe('GET /health (integration)', () => {
       'postgres://nobody:nothing@127.0.0.1:1/unreachable_test',
       ignorePoolError,
     );
-    const app = await buildApp({ logger, healthCheck: createDatabaseHealthCheck(unreachable.db) });
+    const app = await buildTestApp({ healthCheck: createDatabaseHealthCheck(unreachable.db) });
     const res = await app.inject({ method: 'GET', url: '/health' });
     await app.close();
     await unreachable.close();

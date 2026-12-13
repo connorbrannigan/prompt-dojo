@@ -34,6 +34,12 @@ npm install
 cp .env.example .env   # local placeholder values; never commit .env
 ```
 
+Then set `JWT_SECRET` in `.env`; the app will not start without it. To generate a 32-character secret:
+
+```sh
+node -e "console.log(require('node:crypto').randomBytes(24).toString('base64url'))"
+```
+
 The app reads all configuration from environment variables (see `.env.example`). They are validated at startup, and the app exits with a message naming any invalid keys; it never prints their values.
 
 | Variable            | Required | Default     | Notes                                                     |
@@ -44,6 +50,9 @@ The app reads all configuration from environment variables (see `.env.example`).
 | `LOG_LEVEL`         | no       | `info`      | Pino level, or `silent`                                   |
 | `DATABASE_URL`      | yes      |             | `postgres://` URL                                         |
 | `TEST_DATABASE_URL` | tests    |             | Integration tests only; database name must end in `_test` |
+| `JWT_SECRET`        | yes      |             | HS256 signing secret, at least 32 characters              |
+| `JWT_TTL_SECONDS`   | no       | `900`       | Access token lifetime, 60–86400; a blank value is logged  |
+| `ENABLE_DEV_ROUTES` | no       | `false`     | `true` enables `/dev/*`; only allowed in development/test |
 
 ## Running Postgres
 
@@ -81,6 +90,55 @@ curl -i localhost:3000/health
 
 - `200 {"status":"ok","db":"up"}`: the database answered `select 1` within 2s.
 - `503 {"status":"error","db":"down"}`: the database could not be reached. The cause is logged but never returned to the client.
+
+## Authentication
+
+Clients log in with email and password and get a short-lived JWT access token. Protected routes take it as `Authorization: Bearer <token>`, and a client can only ever reach its own data.
+
+| Route                    | Auth   | Responses                                                                                                |
+| ------------------------ | ------ | -------------------------------------------------------------------------------------------------------- |
+| `POST /auth/login`       | none   | `200 { accessToken, expiresIn }`, `400` malformed body, `401` wrong credentials, `429` too many attempts |
+| `GET /me`                | Bearer | `200 { id, email, createdAt }`, `401`, `404` client deleted                                              |
+| `GET /clients/:clientId` | Bearer | Same as `/me`, but `:clientId` must be your own id; anything else is `404`                               |
+| `POST /dev/token`        | none   | Dev only: `200 { accessToken, expiresIn }`, `400`, `404` unknown client                                  |
+
+- **Login** returns the same generic `401 Invalid email or password` whether the email is unknown or the password is wrong.
+- **Rate limits on login**, counting every attempt: **10 per minute per IP**, and **5 per 15 minutes per email** (any case, from any IP). Over the limit returns `429` with `Retry-After`.
+- **Missing token:** `401` with `WWW-Authenticate: Bearer realm="client-points-ledger"`. **Invalid or expired token:** `401` with `..., error="invalid_token"` (RFC 6750).
+- **Ownership:** every route under `/clients/:clientId` is owner-only. Someone else's id, or a malformed one, returns `404`, so responses never reveal whether another client exists. Handlers read the client id from the token, never from the URL.
+- **Tokens:** HS256 JWTs signed with `JWT_SECRET`, with `sub` (client id), `iss`, `aud`, `iat` and `exp`. Verification accepts only HS256 and checks issuer and audience, with 5s clock tolerance. There are no refresh tokens yet; log in again after `expiresIn` seconds.
+
+### Example: login → /me
+
+There is no sign-up route yet, so create a client with the dev script first:
+
+```sh
+npm run client:create -- ada@example.com 'Correct-Horse-9'
+
+TOKEN=$(curl -s -X POST localhost:3000/auth/login \
+  -H 'content-type: application/json' \
+  -d '{"email":"ada@example.com","password":"Correct-Horse-9"}' \
+  | node -pe 'JSON.parse(require("fs").readFileSync(0)).accessToken')
+
+curl -s localhost:3000/me -H "authorization: Bearer $TOKEN"
+# {"id":"7884fe1b-...","email":"ada@example.com","createdAt":"2026-12-13T21:01:51.469Z"}
+```
+
+### Dev routes
+
+`POST /dev/token` issues a token for any existing client **without a password**, for local testing. It is only registered when **both** of these hold; otherwise it returns `404`:
+
+- `ENABLE_DEV_ROUTES=true`
+- `NODE_ENV=development` or `NODE_ENV=test`
+
+With `ENABLE_DEV_ROUTES=true` and `NODE_ENV=production`, the app refuses to start. When dev routes are enabled, a warning is logged at startup.
+
+```sh
+curl -s -X POST localhost:3000/dev/token \
+  -H 'content-type: application/json' \
+  -d '{"clientId":"<client uuid>"}'
+# {"accessToken":"eyJ...","expiresIn":900}
+```
 
 ## Tests
 
@@ -129,11 +187,22 @@ src/
 │   ├── pg-errors.ts        # recognises Postgres unique violations through Drizzle's error wrapping
 │   ├── repositories/       # Drizzle implementations of the client ports + transaction runner
 │   └── schema/             # Drizzle tables
+├── auth/
+│   └── token-service.ts    # TokenService interface + JwtTokenService (jose, HS256)
 └── http/
     ├── app.ts              # buildApp(deps): Fastify app factory, all dependencies injected
-    └── routes/health.ts    # GET /health; defines the HealthCheck interface it depends on
+    ├── errors.ts           # error body shape; global handler that hides 5xx details
+    ├── plugins/authenticate.ts  # Bearer token → request.client; 401 + WWW-Authenticate
+    └── routes/
+        ├── health.ts       # GET /health; defines the HealthCheck interface it depends on
+        ├── auth.ts         # POST /auth/login, rate limits
+        ├── clients.ts      # GET /me, GET /clients/:clientId (owner-only scope)
+        └── dev.ts          # POST /dev/token (registered only when dev routes are enabled)
+scripts/
+└── create-client.ts        # dev helper: npm run client:create -- <email> <password>
 test/
-├── unit/                   # no I/O; in-memory fakes for repositories, hasher and health check
+├── support/app.ts          # buildTestApp(): buildApp with fakes, overridable per test
+├── unit/                   # no I/O (except one startup test that spawns the server); in-memory fakes
 └── integration/            # real Postgres, dedicated *_test database; files run one at a time
 migrations/                 # generated SQL migrations (committed)
 ```
@@ -177,4 +246,9 @@ PII and secrets must never reach the logs, in any form, hashed or not. Three con
 - **`changePassword`** does not check the current password; that belongs to the auth layer.
 - **Password policy:** 12–128 characters counted as Unicode code points, with at least one uppercase letter, one lowercase letter and one digit (Unicode-aware). Passwords are never trimmed. `PasswordPolicyError.violations` lists every failed rule.
 - **Argon2:** argon2id with the `argon2` package defaults (64 MiB, 3 passes, 4 lanes). Tests use a cheaper cost. npm here blocks install scripts, but `argon2` ships prebuilt binaries, so it works without them.
+- **Tokens use `jose`** behind a `TokenService` interface rather than `@fastify/jwt`, so token code does not depend on Fastify.
+- **Startup without a valid `JWT_SECRET`** exits with code 1 and logs a `fatal` JSON line naming the key, never its value. If config is invalid the normal logger cannot be built, so a fixed JSON logger is used.
+- **Rate limiting** uses `@fastify/rate-limit`'s `createRateLimit()` counters. Its `app.rateLimit()` hook only runs once per request, so the IP and email limits could not stack with it. Counters are in memory, per process, so they need the plugin's Redis store before running more than one instance. Client IP is the direct connection; set Fastify `trustProxy` when running behind a proxy.
+- **Protected routes** are registered inside a scope with the authenticate hook, so new routes there are protected by default. The `/clients/:clientId` scope adds the ownership check for future per-client routes (e.g. points).
+- **5xx responses** never include the error message; the error is logged through the allow-list serializer.
 - **`updated_at`** is set by Drizzle on update (`$onUpdate`), so raw SQL updates will not change it.

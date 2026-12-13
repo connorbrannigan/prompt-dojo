@@ -55,6 +55,10 @@ export class ClientService {
     return (await this.#hasher.verify(passwordHash, password)) ? client : null;
   }
 
+  getClientById(id: string): Promise<Client | null> {
+    return this.#repos.clients.findById(id);
+  }
+
   /** Sets a new password without checking the current one (that belongs to the auth layer). */
   async changePassword(clientId: string, newPassword: string): Promise<void> {
     assertPasswordPolicy(newPassword);

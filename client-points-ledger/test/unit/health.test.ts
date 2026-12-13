@@ -1,12 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import { buildApp } from '../../src/http/app.js';
-import { createLogger } from '../../src/logging/logger.js';
 import type { HealthCheck } from '../../src/http/routes/health.js';
-
-const logger = createLogger({ nodeEnv: 'test', logLevel: 'silent' });
+import { buildTestApp } from '../support/app.js';
 
 async function getHealth(healthCheck: HealthCheck) {
-  const app = await buildApp({ logger, healthCheck });
+  const app = await buildTestApp({ healthCheck });
   try {
     return await app.inject({ method: 'GET', url: '/health' });
   } finally {
