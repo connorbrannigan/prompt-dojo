@@ -1,0 +1,5 @@
+dist/
+coverage/
+migrations/
+prompts/
+package-lock.json

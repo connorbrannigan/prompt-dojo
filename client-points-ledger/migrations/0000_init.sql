@@ -1,0 +1,1 @@
+-- Baseline migration: intentionally empty. Domain tables arrive with their features.
