@@ -16,10 +16,10 @@ export const devRoutes: FastifyPluginCallback<DevRoutesOptions> = (
 ) => {
   app.post('/dev/token', async (request, reply) => {
     const body = devTokenBody.safeParse(request.body);
-    if (!body.success) return sendError(reply, 400, 'Invalid request body');
+    if (!body.success) return sendError(reply, 400, 'BAD_REQUEST', 'Invalid request body');
 
     const client = await clients.getClientById(body.data.clientId);
-    if (!client) return sendError(reply, 404);
+    if (!client) return sendError(reply, 404, 'NOT_FOUND', 'Client not found');
     return tokens.issue(client.id);
   });
   done();

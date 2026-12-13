@@ -42,18 +42,18 @@ node -e "console.log(require('node:crypto').randomBytes(24).toString('base64url'
 
 The app reads all configuration from environment variables (see `.env.example`). They are validated at startup, and the app exits with a message naming any invalid keys; it never prints their values.
 
-| Variable                  | Required | Default     | Notes                                                     |
-| ------------------------- | -------- | ----------- | --------------------------------------------------------- |
-| `NODE_ENV`                | yes      |             | `development` \| `test` \| `production`                   |
-| `HOST`                    | no       | `127.0.0.1` |                                                           |
-| `PORT`                    | no       | `3000`      |                                                           |
-| `LOG_LEVEL`               | no       | `info`      | Pino level, or `silent`                                   |
-| `DATABASE_URL`            | yes      |             | `postgres://` URL                                         |
-| `TEST_DATABASE_URL`       | tests    |             | Integration tests only; database name must end in `_test` |
-| `JWT_SECRET`              | yes      |             | HS256 signing secret, at least 32 characters              |
-| `JWT_TTL_SECONDS`         | no       | `900`       | Access token lifetime, 60–86400; a blank value is logged  |
-| `ENABLE_DEV_ROUTES`       | no       | `false`     | `true` enables `/dev/*`; only allowed in development/test |
-| `LEDGER_MAX_ENTRY_POINTS` | no       | `1000000`   | Largest amount one ledger entry may move                  |
+| Variable                  | Required | Default     | Notes                                                                                  |
+| ------------------------- | -------- | ----------- | -------------------------------------------------------------------------------------- |
+| `NODE_ENV`                | yes      |             | `development` \| `test` \| `production`                                                |
+| `HOST`                    | no       | `127.0.0.1` |                                                                                        |
+| `PORT`                    | no       | `3000`      |                                                                                        |
+| `LOG_LEVEL`               | no       | `info`      | Pino level, or `silent`                                                                |
+| `DATABASE_URL`            | yes      |             | `postgres://` URL                                                                      |
+| `TEST_DATABASE_URL`       | tests    |             | Integration tests only; database name must end in `_test`                              |
+| `JWT_SECRET`              | yes      |             | HS256 signing secret, at least 32 characters                                           |
+| `JWT_TTL_SECONDS`         | no       | `900`       | Access token lifetime, 60–86400; a blank value is logged                               |
+| `ENABLE_DEV_ROUTES`       | no       | `false`     | `true` enables `/dev/token` and `/dev/documentation`; only allowed in development/test |
+| `LEDGER_MAX_ENTRY_POINTS` | no       | `1000000`   | Largest amount one ledger entry may move                                               |
 
 ## Running Postgres
 
@@ -94,6 +94,28 @@ curl -i localhost:3000/health
 - `200 {"status":"ok","db":"up"}`: the database answered `select 1` within 2s.
 - `503 {"status":"error","db":"down"}`: the database could not be reached. The cause is logged but never returned to the client.
 
+## Errors
+
+Every error response, on every route, has the same shape. There are no stack traces, SQL or internal messages; 5xx details are only logged.
+
+```json
+{ "error": { "code": "NOT_FOUND", "message": "Ledger entry not found" } }
+```
+
+| Code                     | Status | When                                                             |
+| ------------------------ | ------ | ---------------------------------------------------------------- |
+| `BAD_REQUEST`            | 400    | Malformed body, query or JSON                                    |
+| `INVALID_CURSOR`         | 400    | A history cursor the server did not issue                        |
+| `UNAUTHORIZED`           | 401    | Missing, invalid or expired token                                |
+| `INVALID_CREDENTIALS`    | 401    | Login with a wrong email or password                             |
+| `NOT_FOUND`              | 404    | Unknown route, or a resource that does not exist or is not yours |
+| `PAYLOAD_TOO_LARGE`      | 413    | Body over the route's limit                                      |
+| `UNSUPPORTED_MEDIA_TYPE` | 415    | Body in a content type the server does not parse                 |
+| `RATE_LIMITED`           | 429    | Too many requests; see the `Retry-After` header                  |
+| `INTERNAL_ERROR`         | 500    | Anything unexpected                                              |
+
+Domain errors are mapped to a status and code in one table (`DOMAIN_ERRORS` in `src/http/errors.ts`). `GET /health` keeps its own `{ status, db }` body because it reports status, not an error.
+
 ## Authentication
 
 Clients log in with email and password and get a short-lived JWT access token. Protected routes take it as `Authorization: Bearer <token>`, and a client can only ever reach its own data.
@@ -105,7 +127,7 @@ Clients log in with email and password and get a short-lived JWT access token. P
 | `GET /clients/:clientId` | Bearer | Same as `/me`, but `:clientId` must be your own id; anything else is `404`                               |
 | `POST /dev/token`        | none   | Dev only: `200 { accessToken, expiresIn }`, `400`, `404` unknown client                                  |
 
-- **Login** returns the same generic `401 Invalid email or password` whether the email is unknown or the password is wrong.
+- **Login** returns the same generic `401 INVALID_CREDENTIALS` (`Invalid email or password`) whether the email is unknown or the password is wrong.
 - **Rate limits on login**, counting every attempt: **10 per minute per IP**, and **5 per 15 minutes per email** (any case, from any IP). Over the limit returns `429` with `Retry-After`.
 - **Missing token:** `401` with `WWW-Authenticate: Bearer realm="client-points-ledger"`. **Invalid or expired token:** `401` with `..., error="invalid_token"` (RFC 6750).
 - **Ownership:** every route under `/clients/:clientId` is owner-only. Someone else's id, or a malformed one, returns `404`, so responses never reveal whether another client exists. Handlers read the client id from the token, never from the URL.
@@ -129,7 +151,12 @@ curl -s localhost:3000/me -H "authorization: Bearer $TOKEN"
 
 ### Dev routes
 
-`POST /dev/token` issues a token for any existing client **without a password**, for local testing. It is only registered when **both** of these hold; otherwise it returns `404`:
+Two dev-only routes:
+
+- `POST /dev/token` issues a token for any existing client **without a password**, for local testing.
+- `GET /dev/documentation` serves the generated **OpenAPI 3 spec** (JSON) for every route, built by `@fastify/swagger` from the route schemas.
+
+They are only registered when **both** of these hold; otherwise they return `404`:
 
 - `ENABLE_DEV_ROUTES=true`
 - `NODE_ENV=development` or `NODE_ENV=test`
@@ -141,11 +168,51 @@ curl -s -X POST localhost:3000/dev/token \
   -H 'content-type: application/json' \
   -d '{"clientId":"<client uuid>"}'
 # {"accessToken":"eyJ...","expiresIn":900}
+
+curl -s localhost:3000/dev/documentation > openapi.json   # import into any OpenAPI viewer
 ```
 
 ## Points ledger
 
-Each client has an **append-only ledger** of point movements (`points_ledger_entries`) and a **balance** (`client_point_balances`) that always equals the sum of the ledger. There is no HTTP API for it yet; it is used through `LedgerService` (and the scripts below).
+Each client has an **append-only ledger** of point movements (`points_ledger_entries`) and a **balance** (`client_point_balances`) that always equals the sum of the ledger. Writes go through `LedgerService` (and the scripts below); over HTTP, clients can only **read** their own ledger.
+
+### Read routes
+
+All require a Bearer token and only ever return the token holder's data. They share one rate limit of **60 requests per minute per client**.
+
+| Route                                 | Response                                                             |
+| ------------------------------------- | -------------------------------------------------------------------- |
+| `GET /me/points`                      | `{ balance, updatedAt }`                                             |
+| `GET /me/points/entries?limit&cursor` | `{ entries: [entry, ...], nextCursor }`, newest first                |
+| `GET /me/points/entries/:entryId`     | `entry`; another client's entry or a malformed id is `404 NOT_FOUND` |
+
+An `entry` is exactly `{ id, type, amount, balanceAfter, reason, reversedEntryId, createdAt }`. Idempotency keys are never returned: response schemas are allow-lists (`additionalProperties: false`) and handlers map fields explicitly.
+
+- `limit` is 1–100 (default 20). Pass `nextCursor` back as `cursor` for the next, older page; `null` means there are no more. A cursor the server did not issue returns `400 INVALID_CURSOR`.
+- Points are JSON **integers**. Handlers check `Number.isSafeInteger` before responding and return `500` rather than an imprecise number.
+- `amount` is signed (`+` adds points, `-` removes them); `reversedEntryId` is set only on `reversal` entries.
+
+```sh
+npm run db:seed   # sample clients with ledger history (password Correct-Horse-9)
+
+TOKEN=$(curl -s -X POST localhost:3000/auth/login \
+  -H 'content-type: application/json' \
+  -d '{"email":"grace@example.com","password":"Correct-Horse-9"}' \
+  | node -pe 'JSON.parse(require("fs").readFileSync(0)).accessToken')
+
+curl -s localhost:3000/me/points -H "authorization: Bearer $TOKEN"
+# {"balance":900,"updatedAt":"2026-12-13T22:08:12.456Z"}
+
+curl -s 'localhost:3000/me/points/entries?limit=2' -H "authorization: Bearer $TOKEN"
+# {"entries":[{"id":"e97244a1-...","type":"adjust","amount":-100,"balanceAfter":900,"reason":"Correction",
+#   "reversedEntryId":null,"createdAt":"..."}, {...}],"nextCursor":"eyJ1cyI6..."}
+
+curl -s "localhost:3000/me/points/entries?limit=2&cursor=<nextCursor>" -H "authorization: Bearer $TOKEN"
+# {"entries":[...older entries...],"nextCursor":null}
+
+curl -s localhost:3000/me/points/entries/<entryId> -H "authorization: Bearer $TOKEN"
+# {"id":"<entryId>","type":"adjust","amount":-100,"balanceAfter":900,...}
+```
 
 ### Entry types and sign rules
 
@@ -253,13 +320,16 @@ src/
 │   └── token-service.ts    # TokenService interface + JwtTokenService (jose, HS256)
 └── http/
     ├── app.ts              # buildApp(deps): Fastify app factory, all dependencies injected
-    ├── errors.ts           # error body shape; global handler that hides 5xx details
+    ├── errors.ts           # { error: { code, message } }, domain-error → HTTP table, global/404 handlers
+    ├── rate-limit.ts       # enforce(): createRateLimit counter → 429 + Retry-After
     ├── plugins/authenticate.ts  # Bearer token → request.client; 401 + WWW-Authenticate
     └── routes/
         ├── health.ts       # GET /health; defines the HealthCheck interface it depends on
         ├── auth.ts         # POST /auth/login, rate limits
         ├── clients.ts      # GET /me, GET /clients/:clientId (owner-only scope)
-        └── dev.ts          # POST /dev/token (registered only when dev routes are enabled)
+        ├── points.ts       # GET /me/points, /me/points/entries, /me/points/entries/:entryId (read-only)
+        ├── dev.ts          # POST /dev/token (registered only when dev routes are enabled)
+        └── docs.ts         # GET /dev/documentation: OpenAPI spec (dev routes only)
 scripts/
 ├── create-client.ts        # dev helper: npm run client:create -- <email> <password>
 ├── seed.ts                 # npm run db:seed (refuses in production)
@@ -294,8 +364,8 @@ PII and secrets must never reach the logs, in any form, hashed or not. Three con
    - Requests are logged as method and path only: no headers, query string, IP or body.
    - Responses are logged as the status code only.
    - Errors keep only safe fields. For query errors that means the SQL text, but not the bound params, message or stack. For Postgres errors it means the code, table, column and constraint, but not `detail`, which contains row values.
-2. **Redaction (the backstop).** Pino `redact` replaces known sensitive keys with `[REDACTED]`, at the top level and up to two levels deep. The covered keys are `firstname`/`lastname`/`email`/`passhash`/`passwordHash` (camelCase and snake_case too), passwords (including `currentPassword`/`newPassword`), tokens, secrets, auth and cookie headers, and DB URLs. When you add a new sensitive field, add it to `SENSITIVE_KEYS` in `src/logging/logger.ts`.
-3. **Never log request or response bodies.**
+2. **Redaction (the backstop).** Pino `redact` replaces known sensitive keys with `[REDACTED]`, at the top level and up to two levels deep. The covered keys are `firstname`/`lastname`/`email`/`passhash`/`passwordHash` (camelCase and snake_case too), passwords (including `currentPassword`/`newPassword`), tokens, secrets, auth and cookie headers, DB URLs, and ledger `idempotencyKey`/`idempotency_key` and `reason` text. When you add a new sensitive field, add it to `SENSITIVE_KEYS` in `src/logging/logger.ts`.
+3. **Never log request or response bodies.** Ledger entries (with their reasons and idempotency keys) are only ever in response bodies, so they never reach the logs.
 
 `pino-pretty` is a dev dependency and only loads when `NODE_ENV=development`. Every other environment writes JSON lines to stdout.
 
@@ -316,5 +386,7 @@ PII and secrets must never reach the logs, in any form, hashed or not. Three con
 - **Startup without a valid `JWT_SECRET`** exits with code 1 and logs a `fatal` JSON line naming the key, never its value. If config is invalid the normal logger cannot be built, so a fixed JSON logger is used.
 - **Rate limiting** uses `@fastify/rate-limit`'s `createRateLimit()` counters. Its `app.rateLimit()` hook only runs once per request, so the IP and email limits could not stack with it. Counters are in memory, per process, so they need the plugin's Redis store before running more than one instance. Client IP is the direct connection; set Fastify `trustProxy` when running behind a proxy.
 - **Protected routes** are registered inside a scope with the authenticate hook, so new routes there are protected by default. The `/clients/:clientId` scope adds the ownership check for future per-client routes (e.g. points).
+- **OpenAPI** comes from the same JSON schemas Fastify uses to validate and serialize, so the spec cannot drift from what the routes do. The history query's schema is generated from its zod schema (`z.toJSONSchema`), so one definition drives both the spec and the handler check. `@fastify/swagger` is only registered with the dev routes.
+- **Routes registered as `''` under a prefix** (`/me/points`, `/clients/:clientId`) so there is no trailing-slash duplicate.
 - **5xx responses** never include the error message; the error is logged through the allow-list serializer.
 - **`updated_at`** is set by Drizzle on update (`$onUpdate`), so raw SQL updates will not change it.

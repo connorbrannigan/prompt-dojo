@@ -36,6 +36,10 @@ const SENSITIVE_KEYS = [
   'databaseUrl',
   'DATABASE_URL',
   'connectionString',
+  // Ledger: idempotency keys and free-text reasons are never logged
+  'idempotencyKey',
+  'idempotency_key',
+  'reason',
   // Database error/query fields that carry row values
   'params',
   'detail',

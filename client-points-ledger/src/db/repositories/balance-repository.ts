@@ -4,21 +4,24 @@ import type { DbExecutor } from '../executor.js';
 import { clientPointBalances } from '../schema/index.js';
 
 export function createBalanceRepository(db: DbExecutor): BalanceRepository {
-  async function read(clientId: string, lock: boolean): Promise<number | null> {
-    const query = db
-      .select({ balance: clientPointBalances.balance })
+  const byClient = (clientId: string) =>
+    db
+      .select({ balance: clientPointBalances.balance, updatedAt: clientPointBalances.updatedAt })
       .from(clientPointBalances)
       .where(eq(clientPointBalances.clientId, clientId));
-    const [row] = await (lock ? query.for('update') : query);
-    return row?.balance ?? null;
-  }
 
   return {
     async create(clientId) {
       await db.insert(clientPointBalances).values({ clientId }).onConflictDoNothing();
     },
-    get: (clientId) => read(clientId, false),
-    lockForUpdate: (clientId) => read(clientId, true),
+    async get(clientId) {
+      const [row] = await byClient(clientId);
+      return row ?? null;
+    },
+    async lockForUpdate(clientId) {
+      const [row] = await byClient(clientId).for('update');
+      return row?.balance ?? null;
+    },
     async set(clientId, balance) {
       await db
         .update(clientPointBalances)

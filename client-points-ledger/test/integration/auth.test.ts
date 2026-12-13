@@ -62,7 +62,9 @@ describe('auth flow against the real database', () => {
     await clients.createClient('ada@example.com', TEST_PASSWORD);
     const res = await loginAs('ada@example.com', 'Wrong-Password-1');
     expect(res.statusCode).toBe(401);
-    expect(res.json()).toMatchObject({ message: 'Invalid email or password' });
+    expect(res.json()).toEqual({
+      error: { code: 'INVALID_CREDENTIALS', message: 'Invalid email or password' },
+    });
   });
 
   it('returns 404 from /me once the client has been deleted', async () => {

@@ -8,6 +8,7 @@ import {
   InsufficientPointsError,
 } from './errors.js';
 import type {
+  ClientBalance,
   EntryType,
   HistoryPage,
   LedgerEntry,
@@ -138,9 +139,24 @@ export class LedgerService {
   }
 
   async getBalance(clientId: string): Promise<number> {
-    const balance = isUuid(clientId) ? await this.#repos.balances.get(clientId) : null;
-    if (balance === null) throw new ClientNotFoundError();
-    return balance;
+    return (await this.getBalanceDetails(clientId)).balance;
+  }
+
+  /** The balance and when it last changed (the client's creation time if it never has). */
+  async getBalanceDetails(clientId: string): Promise<ClientBalance> {
+    const details = isUuid(clientId) ? await this.#repos.balances.get(clientId) : null;
+    if (!details) throw new ClientNotFoundError();
+    return details;
+  }
+
+  /** One of the client's own entries. Another client's entry, or a malformed id, is "not found". */
+  async getEntry(clientId: string, entryId: string): Promise<LedgerEntry> {
+    const entry =
+      isUuid(clientId) && isUuid(entryId)
+        ? await this.#repos.entries.findById(clientId, entryId.toLowerCase())
+        : null;
+    if (!entry) throw new EntryNotFoundError();
+    return entry;
   }
 
   /** Newest first. Pass the returned nextCursor to get the next (older) page; null means no more. */
