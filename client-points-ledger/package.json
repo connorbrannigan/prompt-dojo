@@ -24,7 +24,9 @@
     "db:generate": "drizzle-kit generate",
     "db:migrate": "drizzle-kit migrate",
     "db:studio": "drizzle-kit studio",
-    "client:create": "tsx --env-file-if-exists=.env scripts/create-client.ts"
+    "client:create": "tsx --env-file-if-exists=.env scripts/create-client.ts",
+    "db:seed": "tsx --env-file-if-exists=.env scripts/seed.ts",
+    "ledger:reconcile": "tsx --env-file-if-exists=.env scripts/reconcile-ledger.ts"
   },
   "nodemonConfig": {
     "watch": [

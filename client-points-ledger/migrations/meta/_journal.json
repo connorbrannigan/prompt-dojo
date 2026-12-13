@@ -15,6 +15,13 @@
       "when": 1797191822315,
       "tag": "0001_clients",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1797199621079,
+      "tag": "0002_points_ledger",
+      "breakpoints": true
     }
   ]
 }

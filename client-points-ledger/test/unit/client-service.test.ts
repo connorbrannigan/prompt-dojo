@@ -18,6 +18,7 @@ const PASSWORD = 'Correct-Horse-9';
 function setup() {
   const clients = new Map<string, Client>();
   const hashes = new Map<string, string>();
+  const balances = new Set<string>();
   const repositories: ClientRepositories = {
     clients: {
       create: (email) => {
@@ -40,6 +41,12 @@ function setup() {
       },
       getPasswordHash: (id) => Promise.resolve(hashes.get(id) ?? null),
     },
+    balances: {
+      create: (id) => {
+        balances.add(id);
+        return Promise.resolve();
+      },
+    },
   };
   const hasher = {
     hash: vi.fn((p: string) => Promise.resolve(`hashed:${p}`)),
@@ -51,16 +58,17 @@ function setup() {
     return work(repositories);
   };
   const service = new ClientService({ repositories, transaction, hasher });
-  return { service, clients, hashes, hasher, transaction: transactionCalls };
+  return { service, clients, hashes, balances, hasher, transaction: transactionCalls };
 }
 
 describe('ClientService.createClient', () => {
   it('stores the normalized email and only a hash of the password, in one transaction', async () => {
-    const { service, hashes, transaction } = setup();
+    const { service, hashes, balances, transaction } = setup();
     const client = await service.createClient('  Ada@Example.com ', PASSWORD);
 
     expect(client.email).toBe('ada@example.com');
     expect(hashes.get(client.id)).toBe(`hashed:${PASSWORD}`);
+    expect(balances.has(client.id)).toBe(true);
     expect(transaction).toHaveBeenCalledOnce();
   });
 

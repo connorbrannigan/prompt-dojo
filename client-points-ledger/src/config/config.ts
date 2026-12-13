@@ -2,6 +2,7 @@ import { z } from 'zod';
 
 export const JWT_SECRET_MIN_LENGTH = 32;
 export const DEFAULT_JWT_TTL_SECONDS = 900;
+export const DEFAULT_LEDGER_MAX_ENTRY_POINTS = 1_000_000;
 
 // .env lines like `JWT_SECRET=` arrive as '', which should count as "not set".
 const blankAsMissing = (v: unknown) => (v === '' ? undefined : v);
@@ -26,6 +27,15 @@ const configSchema = z
       z.coerce.number().int().min(60).max(86_400).optional(),
     ),
     ENABLE_DEV_ROUTES: z.enum(['true', 'false']).default('false'),
+    LEDGER_MAX_ENTRY_POINTS: z.preprocess(
+      blankAsMissing,
+      z.coerce
+        .number()
+        .int()
+        .min(1)
+        .max(Number.MAX_SAFE_INTEGER)
+        .default(DEFAULT_LEDGER_MAX_ENTRY_POINTS),
+    ),
   })
   .refine((e) => !(e.ENABLE_DEV_ROUTES === 'true' && e.NODE_ENV === 'production'), {
     path: ['ENABLE_DEV_ROUTES'],
@@ -46,6 +56,8 @@ export type Config = Readonly<{
   jwtTtlIsDefault: boolean;
   /** Dev-only routes: requires ENABLE_DEV_ROUTES=true and NODE_ENV development or test. */
   devRoutesEnabled: boolean;
+  /** Largest number of points a single ledger entry may move. */
+  ledgerMaxEntryPoints: number;
 }>;
 
 export class ConfigError extends Error {}
@@ -68,5 +80,6 @@ export function loadConfig(env: Record<string, string | undefined>): Config {
     jwtTtlSeconds: e.JWT_TTL_SECONDS ?? DEFAULT_JWT_TTL_SECONDS,
     jwtTtlIsDefault: e.JWT_TTL_SECONDS === undefined,
     devRoutesEnabled: e.ENABLE_DEV_ROUTES === 'true',
+    ledgerMaxEntryPoints: e.LEDGER_MAX_ENTRY_POINTS,
   });
 }

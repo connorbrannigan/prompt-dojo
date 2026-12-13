@@ -1,8 +1,7 @@
 // Domain errors. Messages never include the email or password: callers may log them.
+import { DomainError } from '../shared/domain-error.js';
 
-export abstract class DomainError extends Error {
-  override name = this.constructor.name;
-}
+export { DomainError };
 
 export class InvalidEmailError extends DomainError {
   constructor() {

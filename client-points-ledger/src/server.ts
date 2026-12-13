@@ -1,12 +1,10 @@
 import { JwtTokenService } from './auth/token-service.js';
-import { ClientService } from './clients/client-service.js';
 import { loadConfig } from './config/config.js';
 import { createDatabase } from './db/client.js';
 import { createDatabaseHealthCheck } from './db/health-check.js';
-import { createRepositories, createTransactionRunner } from './db/repositories/index.js';
 import { buildApp } from './http/app.js';
 import { createLogger } from './logging/logger.js';
-import { Argon2PasswordHasher } from './security/argon2-password-hasher.js';
+import { createServices } from './services.js';
 
 // Composition root: the only place that wires config, logging, DB and HTTP together.
 async function main(): Promise<void> {
@@ -19,11 +17,8 @@ async function main(): Promise<void> {
   const database = createDatabase(config.databaseUrl, (err) => {
     logger.error({ err }, 'idle database connection error');
   });
-  const clients = new ClientService({
-    repositories: createRepositories(database.db),
-    transaction: createTransactionRunner(database.db),
-    hasher: new Argon2PasswordHasher(),
-  });
+  // The ledger service is wired but not exposed over HTTP yet.
+  const { clients } = createServices(database.db, config);
   const app = await buildApp({
     logger,
     healthCheck: createDatabaseHealthCheck(database.db),

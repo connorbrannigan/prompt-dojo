@@ -1,3 +1,4 @@
+import type { TransactionRunner as Runner } from '../shared/transaction.js';
 import type { Email } from './email.js';
 
 // Domain types and the ports the client service depends on. Implementations live in db/ and security/.
@@ -27,10 +28,15 @@ export interface PasswordHasher {
   verify(passwordHash: string, password: string): Promise<boolean>;
 }
 
+/** Every client gets a points balance (starting at 0) in the same transaction that creates it. */
+export interface BalanceInitializer {
+  create(clientId: string): Promise<void>;
+}
+
 export type ClientRepositories = Readonly<{
   clients: ClientRepository;
   credentials: CredentialRepository;
+  balances: BalanceInitializer;
 }>;
 
-/** Runs work atomically: everything done through the given repositories commits or rolls back together. */
-export type TransactionRunner = <T>(work: (repos: ClientRepositories) => Promise<T>) => Promise<T>;
+export type TransactionRunner = Runner<ClientRepositories>;

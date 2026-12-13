@@ -42,17 +42,18 @@ node -e "console.log(require('node:crypto').randomBytes(24).toString('base64url'
 
 The app reads all configuration from environment variables (see `.env.example`). They are validated at startup, and the app exits with a message naming any invalid keys; it never prints their values.
 
-| Variable            | Required | Default     | Notes                                                     |
-| ------------------- | -------- | ----------- | --------------------------------------------------------- |
-| `NODE_ENV`          | yes      |             | `development` \| `test` \| `production`                   |
-| `HOST`              | no       | `127.0.0.1` |                                                           |
-| `PORT`              | no       | `3000`      |                                                           |
-| `LOG_LEVEL`         | no       | `info`      | Pino level, or `silent`                                   |
-| `DATABASE_URL`      | yes      |             | `postgres://` URL                                         |
-| `TEST_DATABASE_URL` | tests    |             | Integration tests only; database name must end in `_test` |
-| `JWT_SECRET`        | yes      |             | HS256 signing secret, at least 32 characters              |
-| `JWT_TTL_SECONDS`   | no       | `900`       | Access token lifetime, 60–86400; a blank value is logged  |
-| `ENABLE_DEV_ROUTES` | no       | `false`     | `true` enables `/dev/*`; only allowed in development/test |
+| Variable                  | Required | Default     | Notes                                                     |
+| ------------------------- | -------- | ----------- | --------------------------------------------------------- |
+| `NODE_ENV`                | yes      |             | `development` \| `test` \| `production`                   |
+| `HOST`                    | no       | `127.0.0.1` |                                                           |
+| `PORT`                    | no       | `3000`      |                                                           |
+| `LOG_LEVEL`               | no       | `info`      | Pino level, or `silent`                                   |
+| `DATABASE_URL`            | yes      |             | `postgres://` URL                                         |
+| `TEST_DATABASE_URL`       | tests    |             | Integration tests only; database name must end in `_test` |
+| `JWT_SECRET`              | yes      |             | HS256 signing secret, at least 32 characters              |
+| `JWT_TTL_SECONDS`         | no       | `900`       | Access token lifetime, 60–86400; a blank value is logged  |
+| `ENABLE_DEV_ROUTES`       | no       | `false`     | `true` enables `/dev/*`; only allowed in development/test |
+| `LEDGER_MAX_ENTRY_POINTS` | no       | `1000000`   | Largest amount one ledger entry may move                  |
 
 ## Running Postgres
 
@@ -73,6 +74,8 @@ npm run db:generate   # diff the schema against migrations/ and write a new migr
 npm run db:migrate    # apply pending migrations to DATABASE_URL
 npm run db:studio     # browse the database (Drizzle Studio)
 ```
+
+Migration `0002_points_ledger.sql` ends with hand-written SQL that drizzle-kit cannot generate: the append-only trigger, and a backfill of zero balances for clients that already exist. If you regenerate migrations, keep that part.
 
 `migrations/0000_init.sql` is an empty baseline migration. It exists so the migrate step works before any tables are defined.
 
@@ -140,6 +143,58 @@ curl -s -X POST localhost:3000/dev/token \
 # {"accessToken":"eyJ...","expiresIn":900}
 ```
 
+## Points ledger
+
+Each client has an **append-only ledger** of point movements (`points_ledger_entries`) and a **balance** (`client_point_balances`) that always equals the sum of the ledger. There is no HTTP API for it yet; it is used through `LedgerService` (and the scripts below).
+
+### Entry types and sign rules
+
+Callers always pass a **positive whole number**; the service applies the sign. `amount` is stored signed.
+
+| Type       | Method                                                    | Stored `amount`    | Notes                                                                |
+| ---------- | --------------------------------------------------------- | ------------------ | -------------------------------------------------------------------- |
+| `earn`     | `earn(clientId, { amount, idempotencyKey })`              | `> 0`              |                                                                      |
+| `redeem`   | `redeem(...)`                                             | `< 0`              | Rejected (`InsufficientPointsError`) if the balance would go below 0 |
+| `adjust`   | `adjust(..., { direction: 'credit' \| 'debit', reason })` | `> 0` or `< 0`     | Manual correction; **reason required**; a debit cannot go below 0    |
+| `reversal` | `reverse(..., { entryId })`                               | minus the original | Full reversal of an earn/redeem/adjust; see below                    |
+
+- **Whole points only:** amounts must be safe integers from 1 to `LEDGER_MAX_ENTRY_POINTS`, else `InvalidAmountError`.
+- **Balance never negative:** enforced by the service and by `CHECK (balance >= 0)` / `CHECK (balance_after >= 0)`.
+- **Reversals:**
+  - reverse an entry **once** (`EntryAlreadyReversedError`), only the **same client's** entry (`EntryNotFoundError`), and never a reversal (`CannotReverseReversalError`; use an adjustment);
+  - if removing the full amount would make the balance negative (the points were already spent), the reversal removes only what is left, the balance ends at 0, and `reverse()` returns a warning: `{ code: 'REVERSAL_CLAMPED', shortfall }`. When the balance is already 0, the reversal is recorded with amount 0. This keeps `SUM(amount) = balance` true.
+- **Reason** is optional (required for `adjust`), at most 200 characters, and must not contain anything that looks like an email address (`InvalidReasonError`). Reasons must never contain PII.
+- **History:** `getHistory(clientId, { limit, cursor })` returns entries newest first with an opaque `nextCursor` (keyset pagination on `(created_at, id)`); `limit` is 1–100, default 20.
+
+### Guarantees
+
+- **Append-only:** a database trigger rejects every `UPDATE` and `DELETE` on `points_ledger_entries`. Corrections are new entries (`adjust` or `reversal`). A client with ledger history cannot be deleted (`ON DELETE RESTRICT`).
+  - **Known gap:** `TRUNCATE` bypasses row triggers and is not blocked (the integration tests rely on it for cleanup).
+- **Transactional writes:** every write runs in one transaction that first locks the client's balance row (`SELECT … FOR UPDATE`), then checks, inserts the entry with its `balance_after`, and updates the balance. Concurrent writes for a client queue on that lock, so the balance can never be double-spent.
+- **Idempotent writes:** every write needs an `idempotencyKey` (1–128 printable ASCII characters, unique per client). Repeating a request with the same key and the **same** payload returns the original entry (and, for reversals, the same warning) without writing. The same key with a **different** payload throws `IdempotencyConflictError`.
+- **Ordering:** `created_at` defaults to `clock_timestamp()` (not `now()`), taken after the lock, so entry order always matches `balance_after` order.
+- **Typed errors:** the service throws domain errors (`InsufficientPointsError`, `IdempotencyConflictError`, `ClientNotFoundError`, ...), never raw Postgres errors.
+- **Every client has a balance row:** `createClient` inserts it (balance 0) in the same transaction as the client.
+
+### Reconcile
+
+`reconcile(clientId)` checks that `SUM(amount)` equals the balance, that the latest entry's `balance_after` equals the balance, and that every entry's `balance_after` equals the running total up to it.
+
+```sh
+npm run ledger:reconcile -- <clientId>   # one client
+npm run ledger:reconcile -- --all        # every client
+```
+
+Prints one JSON report per client (`ok`, `balance`, `entrySum`, `latestBalanceAfter`, `runningBalanceMismatches`, `issues`) and exits **1** if any client does not reconcile.
+
+### Seed data
+
+```sh
+npm run db:seed
+```
+
+Creates four clients (`ada`, `grace`, `alan`, `katherine` `@example.com`, password `Correct-Horse-9`) with a mix of earns, redeems, adjustments and reversals; alan's history includes a clamped reversal. It reuses existing clients and fixed idempotency keys, so running it again changes nothing. **It refuses to run when `NODE_ENV=production`** (checked before connecting to any database).
+
 ## Tests
 
 ```sh
@@ -185,8 +240,15 @@ src/
 │   ├── health-check.ts     # DB ping with timeout
 │   ├── executor.ts         # DbExecutor: a database or an open transaction
 │   ├── pg-errors.ts        # recognises Postgres unique violations through Drizzle's error wrapping
-│   ├── repositories/       # Drizzle implementations of the client ports + transaction runner
+│   ├── repositories/       # Drizzle implementations of the client and ledger ports + transaction runner
 │   └── schema/             # Drizzle tables
+├── services.ts             # createServices(): wires ClientService + LedgerService to Postgres (server and scripts)
+├── shared/                 # DomainError base, generic TransactionRunner
+├── ledger/                 # points ledger domain: no Drizzle or pg imports
+│   ├── ledger.ts           # LedgerEntry type + ports: PointsLedgerRepository, BalanceRepository
+│   ├── ledger-service.ts   # earn, redeem, adjust, reverse, getBalance, getHistory, reconcile
+│   ├── rules.ts            # amount, idempotency key, reason (no emails), page size
+│   └── errors.ts           # ledger domain errors
 ├── auth/
 │   └── token-service.ts    # TokenService interface + JwtTokenService (jose, HS256)
 └── http/
@@ -199,7 +261,9 @@ src/
         ├── clients.ts      # GET /me, GET /clients/:clientId (owner-only scope)
         └── dev.ts          # POST /dev/token (registered only when dev routes are enabled)
 scripts/
-└── create-client.ts        # dev helper: npm run client:create -- <email> <password>
+├── create-client.ts        # dev helper: npm run client:create -- <email> <password>
+├── seed.ts                 # npm run db:seed (refuses in production)
+└── reconcile-ledger.ts     # npm run ledger:reconcile -- <clientId> | --all
 test/
 ├── support/app.ts          # buildTestApp(): buildApp with fakes, overridable per test
 ├── unit/                   # no I/O (except one startup test that spawns the server); in-memory fakes
@@ -209,10 +273,12 @@ migrations/                 # generated SQL migrations (committed)
 
 ## Data model
 
-| Table                | Columns                                                                                                    | Notes                                  |
-| -------------------- | ---------------------------------------------------------------------------------------------------------- | -------------------------------------- |
-| `clients`            | `id` uuid PK (`gen_random_uuid()`), `email` text, `created_at`, `updated_at`                               | Unique index on `lower(email)`         |
-| `client_credentials` | `client_id` uuid PK + FK → `clients.id` (cascade delete), `password_hash` text, `created_at`, `updated_at` | One row per client; argon2id hash only |
+| Table                   | Columns                                                                                                                                                                                      | Notes                                                                                                                                                                                                                                                                      |
+| ----------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `clients`               | `id` uuid PK (`gen_random_uuid()`), `email` text, `created_at`, `updated_at`                                                                                                                 | Unique index on `lower(email)`                                                                                                                                                                                                                                             |
+| `client_credentials`    | `client_id` uuid PK + FK → `clients.id` (cascade delete), `password_hash` text, `created_at`, `updated_at`                                                                                   | One row per client; argon2id hash only                                                                                                                                                                                                                                     |
+| `points_ledger_entries` | `id` uuid PK, `client_id` FK (restrict), `entry_type`, `amount` bigint (signed), `balance_after` bigint, `reverse_entry_id`, `idempotency_key`, `reason`, `created_at` (`clock_timestamp()`) | Append-only (trigger). `UNIQUE (client_id, idempotency_key)`; index `(client_id, created_at DESC, id DESC)`; `reverse_entry_id` → same client's entry (composite FK), unique; CHECKs for type, sign per type, reversal target, `balance_after >= 0`, key and reason length |
+| `client_point_balances` | `client_id` uuid PK + FK → `clients.id` (cascade delete), `balance` bigint default 0, `updated_at`                                                                                           | `CHECK (balance >= 0)`; locked for every ledger write                                                                                                                                                                                                                      |
 
 Password hashes live in their own table, so no query on `clients` can return one.
 
